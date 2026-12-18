@@ -1,0 +1,36 @@
+// IndLan Seaborn Hindi Aliases — all six required functions.
+// Requires: pip install "indlan[data]"  (pandas, numpy, matplotlib, seaborn)
+aayat pandas ke_roop_mein pd
+aayat seaborn ke_roop_mein sns
+aayat matplotlib.pyplot ke_roop_mein plt
+
+maano df = pd.csv_padho("chess_Data.csv")
+
+// sns.bindu_chitra()  ->  sns.scatterplot()
+sns.bindu_chitra(data=df, x="Games", y="Rating")
+plt.sheershak("Chess Rating Analysis")
+plt.savefig("bindu_chitra.png")
+
+// sns.rekha_chitra()  ->  sns.lineplot()
+sns.rekha_chitra(data=df, x="Games", y="Rating")
+plt.savefig("rekha_chitra.png")
+
+// sns.stambh_chitra()  ->  sns.barplot()
+sns.stambh_chitra(data=df, x="Games", y="Rating")
+plt.savefig("stambh_chitra.png")
+
+// sns.vitaran_chitra()  ->  sns.histplot()
+sns.vitaran_chitra(data=df, x="Rating", kde=sahi)
+plt.savefig("vitaran_chitra.png")
+
+// sns.tapman_naksha()  ->  sns.heatmap()
+maano corr = df.corr(numeric_only=sahi)
+sns.tapman_naksha(corr, annot=sahi)
+plt.savefig("tapman_naksha.png")
+
+// sns.violin_chitra()  ->  sns.violinplot()
+sns.violin_chitra(data=df, x="Games", y="Rating")
+plt.savefig("violin_chitra.png")
+
+// For interactive display replace savefig with:  plt.dikhao()
+chhap("All six Seaborn Hindi aliases executed successfully.")

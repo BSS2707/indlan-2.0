@@ -102,6 +102,39 @@ def test_seaborn_figure_functions(df_csv, func, args):
 
 
 # ---------------------------------------------------------------------------
+# Required Hindi aliases for Seaborn functions
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("alias,english,args", [
+    ("rekha_chitra", "lineplot", 'data=df, x="a", y="b"'),
+    ("stambh_chitra", "barplot", 'data=df, x="a", y="b"'),
+    ("bindu_chitra", "scatterplot", 'data=df, x="a", y="b"'),
+    ("vitaran_chitra", "histplot", 'data=df, x="b"'),
+    ("tapman_naksha", "heatmap", "df.corr(numeric_only=sahi)"),
+    ("violin_chitra", "violinplot", 'data=df, x="a", y="b"'),
+])
+def test_seaborn_hindi_aliases(df_csv, alias, english, args):
+    code = _plot_code(CSV_SETUP.format(csv=df_csv) + f"\nsns.{alias}({args})")
+    run_code(code)
+    # English name must keep working too
+    code_en = _plot_code(CSV_SETUP.format(csv=df_csv) + f"\nsns.{english}({args})")
+    run_code(code_en)
+
+
+def test_seaborn_alias_preserves_return_value(df_csv):
+    # scatterplot returns a real matplotlib Axes — calling an Axes method
+    # proves the actual Seaborn result was returned, not a fake.
+    code = _plot_code(
+        CSV_SETUP.format(csv=df_csv)
+        + """
+maano ax = sns.bindu_chitra(data=df, x="a", y="b")
+ax.set_title("Returned Axes")
+"""
+    )
+    run_code(code)
+
+
+# ---------------------------------------------------------------------------
 # Seaborn styling functions
 # ---------------------------------------------------------------------------
 

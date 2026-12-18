@@ -384,8 +384,12 @@ plt.show()
 | `plt.show()` | `plt.dikhao()` |
 | `plt.savefig()` | `plt.chitra_bachao()` |
 | `plt.close()` | `plt.band_karo()` |
+| `sns.scatterplot()` | `sns.bindu_chitra()` |
 | `sns.lineplot()` | `sns.rekha_chitra()` |
+| `sns.barplot()` | `sns.stambh_chitra()` |
+| `sns.histplot()` | `sns.vitaran_chitra()` |
 | `sns.heatmap()` | `sns.tapman_naksha()` |
+| `sns.violinplot()` | `sns.violin_chitra()` |
 
 ### Seaborn Functions (v2.1.5+)
 All real Seaborn functions work with full argument/keyword support:
