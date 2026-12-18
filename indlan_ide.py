@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-IndLan 2.1.5 Desktop IDE
+IndLan 2.1.6 Desktop IDE
 A professional, offline-ready desktop coding environment inspired by VS Code and IDLE.
 Supports bilingual Hindi+English IndLan and Python editing, project management,
 integrated terminal with interactive input(), step-by-step debugging, and light/dark themes.
@@ -56,7 +56,7 @@ class _StreamRedirector(io.TextIOBase):
 
 
 class IndLanIDE(tk.Tk):
-    """Main Professional Desktop IDE for IndLan 2.1.5."""
+    """Main Professional Desktop IDE for IndLan 2.1.6."""
 
     def __init__(self, settings_path=None, initial_folder=None):
         super().__init__()

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: indlan
-Version: 2.1.5
+Version: 2.1.6
 Summary: IndLan Programming Language - Hindi + English Python Ecosystem Interface - VSCode Edition IDE with File Explorer, Find/Replace, and Enhanced Features
 Author: Bhavya S Solanki
 License-Expression: MIT
@@ -68,17 +68,17 @@ Requires-Dist: transformers; extra == "full"
 
 <img src="indlan_logo.png" alt="IndLan Logo" width="180"/>
 
-# IndLan (v2.1.5)
+# IndLan (v2.1.6)
 ### A Modern Hindi + English Programming Interface for the Python Ecosystem with VSCode Edition IDE
 
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
-[![Version 2.1.5](https://img.shields.io/badge/version-2.1.5-green.svg)](https://pypi.org/project/indlan/)
+[![Version 2.1.6](https://img.shields.io/badge/version-2.1.6-green.svg)](https://pypi.org/project/indlan/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)]()
 
 **IndLan** allows you to use real Python libraries (**Pandas, NumPy, Scikit-learn, Matplotlib, Seaborn, TensorFlow, PyTorch, Plotly, Joblib, Openpyxl, OpenCV, SQLite3, NLTK**) directly using intuitive **Hindi and English** syntax.
 
-🎯 **NEW v2.1.5**: Expanded Standard Library (random, time, math, os, json, string, statistics, calendar, uuid, hashlib), Pandas/NumPy alias coverage, and CSV same-directory path fix
+🎯 **NEW v2.1.6**: Expanded Standard Library (random, time, math, os, json, string, statistics, calendar, uuid, hashlib), Pandas/NumPy alias coverage, and CSV same-directory path fix
 
 Made by **Bhavya S Solanki**
 
@@ -110,7 +110,7 @@ Made by **Bhavya S Solanki**
 
 ## 🖥️ VSCode Edition IDE (NEW v2.1.4)
 
-IndLan 2.1.5 features a professional VSCode-like Desktop GUI IDE:
+IndLan 2.1.6 features a professional VSCode-like Desktop GUI IDE:
 
 ```bash
 indlan ide        # or simply: indlan
@@ -137,7 +137,7 @@ indlan ide        # or simply: indlan
 
 ---
 
-## 🆕 What's New in v2.1.5
+## 🆕 What's New in v2.1.6
 
 - **🧰 Standard Library Expansion**: First-class `random`, `time`/`datetime`, `math`, `os`, `json`, `string`, `statistics`, `calendar`, `uuid`, and `hashlib` modules with Hindi-inspired aliases (see [Standard Library Modules](#-standard-library-modules-v215))
 - **📂 CSV Path Fix**: Relative file paths in `pd.csv_padho()`, `pd.read_csv()`, `to_csv()`, etc. now resolve against the executing `.ind` file's directory — works from the IDE, CLI, and `indlan.run_file()` without changing the process working directory
@@ -257,7 +257,7 @@ indlan repl                        # Start Interactive REPL
 indlan program.ind                 # Run an IndLan script
 indlan run program.ind             # Run an IndLan script
 indlan --debug program.ind         # Run with detailed Python tracebacks
-indlan --version                   # Show version (2.1.5)
+indlan --version                   # Show version (2.1.6)
 indlan --help                      # Show help menu
 ```
 
@@ -450,8 +450,41 @@ plt.show()
 | `plt.show()` | `plt.dikhao()` |
 | `plt.savefig()` | `plt.chitra_bachao()` |
 | `plt.close()` | `plt.band_karo()` |
+| `sns.scatterplot()` | `sns.bindu_chitra()` |
 | `sns.lineplot()` | `sns.rekha_chitra()` |
+| `sns.barplot()` | `sns.stambh_chitra()` |
+| `sns.histplot()` | `sns.vitaran_chitra()` |
 | `sns.heatmap()` | `sns.tapman_naksha()` |
+| `sns.violinplot()` | `sns.violin_chitra()` |
+
+### Seaborn Functions (v2.1.6+)
+All real Seaborn functions work with full argument/keyword support:
+`scatterplot`, `lineplot`, `barplot`, `histplot`, `boxplot`, `violinplot`,
+`heatmap`, `countplot`, `pairplot`, `kdeplot`, `regplot`, `jointplot`,
+`stripplot`, `swarmplot`, `catplot`, `clustermap`, `lmplot`, `ecdfplot`,
+`displot`, `rugplot`, plus styling helpers `set_theme`, `set_style`,
+`set_context`, `set_palette`, `color_palette`, `despine`.
+
+```indlan
+aayat pandas ke_roop_mein pd
+aayat seaborn ke_roop_mein sns
+aayat matplotlib.pyplot ke_roop_mein plt
+
+maano df = pd.csv_padho("data.csv")
+sns.scatterplot(data=df, x="a", y="b")
+plt.sheershak("Analysis")
+plt.dikhao()
+```
+
+> **Note:** Boolean literals in IndLan are `sahi`/`galat` (or `true`/`false`),
+> e.g. `sns.heatmap(corr, annot=sahi)`.
+
+### Matplotlib Threading
+Plotting calls (`plt.*`, `sns.*`, and Matplotlib object methods) are automatically
+dispatched to the GUI main thread when code runs on a worker thread (e.g. inside
+the IDE), so `plt.dikhao()` / `plt.show()` never raise main-thread errors.
+CLI and REPL execution run directly on the main thread; headless environments
+can use `plt.savefig()` normally.
 
 ### Math / Ganit Aliases
 | English | Hindi Alias |
@@ -470,7 +503,7 @@ plt.show()
 
 ---
 
-## 🧰 Standard Library Modules (v2.1.5)
+## 🧰 Standard Library Modules (v2.1.6)
 
 IndLan exposes the real Python standard library with Hindi-inspired aliases. All functions call the actual Python implementations — nothing is faked.
 
@@ -567,7 +600,7 @@ IndLan provides out-of-the-box native functions for quick file operations:
 
 ---
 
-## 🔢 New Built-in Functions (v2.1.5)
+## 🔢 New Built-in Functions (v2.1.6)
 
 ### Math Functions
 - `abs(n)`: Absolute value
@@ -634,7 +667,7 @@ To publish a new version of IndLan to PyPI:
    ```
 3. **Upload to PyPI**:
    ```bash
-   python -m twine upload dist/indlan-2.1.5*
+   python -m twine upload dist/indlan-2.1.6*
    ```
    *(Enter `__token__` for username and your PyPI API token for password).*
 

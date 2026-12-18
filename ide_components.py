@@ -19,7 +19,7 @@ from lexer import tokenize, LexError, HINDI_ALIASES, KEYWORDS
 from ind_parser import parse, ParseError
 from py_bridge import HINDI_METHOD_ALIASES
 
-VERSION = "2.1.5"
+VERSION = "2.1.6"
 
 # Exact palette specified for IndLan Dark Theme + complementary Light Theme
 THEMES = {
@@ -224,7 +224,7 @@ csv_likho("students_sample.csv", students)
 maano loaded_csv = csv_padho("students_sample.csv")
 chhap("CSV Loaded:", loaded_csv)
 
-maano config = {"version": "2.1.5", "language": "IndLan", "active": true}
+maano config = {"version": "2.1.6", "language": "IndLan", "active": true}
 json_likho("config_sample.json", config)
 maano loaded_json = json_padho("config_sample.json")
 chhap("JSON Loaded:", loaded_json)

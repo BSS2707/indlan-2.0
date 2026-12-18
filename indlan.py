@@ -23,7 +23,7 @@ from ind_parser import parse, ParseError
 from interpreter import Interpreter, IndLanRuntimeError, IndLanStoppedError
 from py_bridge import IndLanImportError
 
-__version__ = "2.1.5"
+__version__ = "2.1.6"
 __author__ = "Bhavya S. Solanki"
 
 __all__ = [

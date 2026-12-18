@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "indlan"
-version = "2.1.5"
+version = "2.1.6"
 description = "IndLan Programming Language - Hindi + English Python Ecosystem Interface - VSCode Edition IDE with File Explorer, Find/Replace, and Enhanced Features"
 readme = "README.md"
 requires-python = ">=3.8"

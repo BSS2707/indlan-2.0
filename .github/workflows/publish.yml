@@ -29,3 +29,4 @@ jobs:
         with:
           # If PYPI_API_TOKEN secret is set, it is used; otherwise OIDC trusted publishing is used.
           password: ${{ secrets.PYPI_API_TOKEN }}
+          skip-existing: true

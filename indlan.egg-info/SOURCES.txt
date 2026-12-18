@@ -24,4 +24,5 @@ tests/test_native_helpers.py
 tests/test_pandas_numpy.py
 tests/test_plotting.py
 tests/test_py_bridge.py
+tests/test_seaborn_viz.py
 tests/test_sklearn_ml.py
