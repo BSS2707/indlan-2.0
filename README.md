@@ -2,17 +2,17 @@
 
 <img src="indlan_logo.png" alt="IndLan Logo" width="180"/>
 
-# IndLan (v2.1.4)
+# IndLan (v2.1.5)
 ### A Modern Hindi + English Programming Interface for the Python Ecosystem with VSCode Edition IDE
 
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
-[![Version 2.1.4](https://img.shields.io/badge/version-2.1.4-green.svg)](https://pypi.org/project/indlan/)
+[![Version 2.1.5](https://img.shields.io/badge/version-2.1.5-green.svg)](https://pypi.org/project/indlan/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)]()
 
 **IndLan** allows you to use real Python libraries (**Pandas, NumPy, Scikit-learn, Matplotlib, Seaborn, TensorFlow, PyTorch, Plotly, Joblib, Openpyxl, OpenCV, SQLite3, NLTK**) directly using intuitive **Hindi and English** syntax.
 
-🎯 **NEW v2.1.4**: VSCode Edition IDE with File Explorer, Find/Replace, Enhanced Templates, and Python API Integration
+🎯 **NEW v2.1.5**: Expanded Standard Library (random, time, math, os, json, string, statistics, calendar, uuid, hashlib), Pandas/NumPy alias coverage, and CSV same-directory path fix
 
 Made by **Bhavya S Solanki**
 
@@ -44,7 +44,7 @@ Made by **Bhavya S Solanki**
 
 ## 🖥️ VSCode Edition IDE (NEW v2.1.4)
 
-IndLan 2.1.4 features a professional VSCode-like Desktop GUI IDE:
+IndLan 2.1.5 features a professional VSCode-like Desktop GUI IDE:
 
 ```bash
 indlan ide        # or simply: indlan
@@ -70,6 +70,12 @@ indlan ide        # or simply: indlan
 - Advanced Features (negative indexing, string repetition, compound assignment)
 
 ---
+
+## 🆕 What's New in v2.1.5
+
+- **🧰 Standard Library Expansion**: First-class `random`, `time`/`datetime`, `math`, `os`, `json`, `string`, `statistics`, `calendar`, `uuid`, and `hashlib` modules with Hindi-inspired aliases (see [Standard Library Modules](#-standard-library-modules-v215))
+- **📂 CSV Path Fix**: Relative file paths in `pd.csv_padho()`, `pd.read_csv()`, `to_csv()`, etc. now resolve against the executing `.ind` file's directory — works from the IDE, CLI, and `indlan.run_file()` without changing the process working directory
+- **📦 Packaging Fix**: `ide_components` is now included in the PyPI package so `indlan ide` works after `pip install indlan`
 
 ## 🆕 What's New in v2.1.4
 
@@ -185,7 +191,7 @@ indlan repl                        # Start Interactive REPL
 indlan program.ind                 # Run an IndLan script
 indlan run program.ind             # Run an IndLan script
 indlan --debug program.ind         # Run with detailed Python tracebacks
-indlan --version                   # Show version (2.1.4)
+indlan --version                   # Show version (2.1.5)
 indlan --help                      # Show help menu
 ```
 
@@ -398,6 +404,88 @@ plt.show()
 
 ---
 
+## 🧰 Standard Library Modules (v2.1.5)
+
+IndLan exposes the real Python standard library with Hindi-inspired aliases. All functions call the actual Python implementations — nothing is faked.
+
+### 🎲 Random (`aayat random ke_roop_mein r`)
+| English | Hindi Alias |
+|---|---|
+| `random()` | `ank()` |
+| `randint()` | `purnank()` |
+| `randrange()` | `kram_ank()` |
+| `choice()` | `chuno()` |
+| `choices()` | `kai_chuno()` |
+| `shuffle()` | `milao()` |
+| `sample()` | `namuna()` |
+| `uniform()` | `dashamlav()` |
+| `seed()` | `beej()` |
+
+### 🕐 Time & Date (`aayat time ke_roop_mein t` / `aayat datetime ke_roop_mein dt`)
+| English | Hindi Alias |
+|---|---|
+| `time()` | `samay()` |
+| `sleep()` | `rukna()` |
+| `now()` | `abhi()` |
+| `today()` | `aaj()` |
+| `date()` | `tarikh()` |
+| `year()` | `varsh()` |
+| `month()` | `mahina()` |
+| `day()` | `din()` |
+| `hour()` | `ghanta()` |
+| `minute()` | `minute()` |
+| `second()` | `second()` |
+| `timestamp()` | `samay_chinh()` |
+| `strftime()` | `samay_format()` |
+| `strptime()` | `samay_padho()` |
+| `weekday()` | `saptah_din()` |
+
+### 🔢 Math (`aayat math ke_roop_mein m` / `aayat ganit ke_roop_mein m`)
+| English | Hindi Alias |
+|---|---|
+| `sqrt()` | `vargmool()` |
+| `pow()` | `ghat()` |
+| `factorial()` | `factorial()` |
+| `ceil()` | `upar()` |
+| `floor()` | `neeche()` |
+| `fabs()` | `nirapeksh()` |
+| `gcd()` | `gcd()` |
+| `sin()` / `cos()` / `tan()` | `jya()` / `kojya()` / `sparshrekha()` |
+| `log()` / `exp()` | `log()` / `ghatank()` |
+| `degrees()` / `radians()` | `degrees()` / `radians()` |
+| Constants | `pi`, `e`, `tau`, `inf` (+ `pai`, `aadhar`) |
+
+### 📁 OS & Filesystem (`aayat os ke_roop_mein o`)
+| English | Hindi Alias |
+|---|---|
+| `getcwd()` | `vartaman_folder()` |
+| `listdir()` | `suchi()` |
+| `mkdir()` | `folder_banao()` |
+| `makedirs()` | `folders_banao()` |
+| `remove()` | `mitao()` |
+| `rename()` | `naam_badlo()` |
+| `exists()` | `maujood_hai()` |
+| `isfile()` | `file_hai()` |
+| `isdir()` | `folder_hai()` |
+| `getsize()` | `size()` |
+| `getenv()` | `paryavaran()` |
+| `getmtime()` | `badlav_samay()` |
+| `basename()` | `file_naam()` |
+| `dirname()` | `folder_path()` |
+| `join()` | `path_jodo()` |
+
+### 📦 Other Standard Modules
+- **JSON** (`aayat json`): `loads`, `dumps`, `load`, `dump`
+- **String** (`aayat string`): `upper`, `lower`, `title`, `capitalize`, `strip`, `replace`, `split`, `join`, `find`, `count`, `startswith`, `endswith`
+- **Statistics** (`aayat statistics` / `aayat sankhyiki`): `mean`/`ausat`, `median`/`madhyika`, `mode`/`bahulak`, `variance`/`prasar`, `stdev`/`manak_vichalan`
+- **Calendar** (`aayat calendar` / `aayat panchang`): `month`, `calendar`, `isleap`/`adhivarsh`, `weekday`/`saptah_din`, `monthrange`
+- **UUID** (`aayat uuid`): `uuid1`, `uuid3`, `uuid4`, `uuid5`
+- **Hashlib** (`aayat hashlib`): `md5`, `sha1`, `sha256`, `sha512` (accepts plain strings)
+
+> 💡 Module aliases also work: `ganit` → `math`, `samay`/`tarikh` → `time`/`datetime`, `sankhyiki` → `statistics`, `panchang` → `calendar`.
+
+---
+
 ## 🛠️ Native File Helpers
 
 IndLan provides out-of-the-box native functions for quick file operations:
@@ -413,7 +501,7 @@ IndLan provides out-of-the-box native functions for quick file operations:
 
 ---
 
-## 🔢 New Built-in Functions (v2.1.4)
+## 🔢 New Built-in Functions (v2.1.5)
 
 ### Math Functions
 - `abs(n)`: Absolute value
@@ -480,7 +568,7 @@ To publish a new version of IndLan to PyPI:
    ```
 3. **Upload to PyPI**:
    ```bash
-   python -m twine upload dist/indlan-2.1.4*
+   python -m twine upload dist/indlan-2.1.5*
    ```
    *(Enter `__token__` for username and your PyPI API token for password).*
 
