@@ -9,7 +9,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      id-token: write  # Required for trusted publishing (OIDC)
+      id-token: write  # Trusted publishing (OIDC); also allows API-token fallback
     steps:
       - uses: actions/checkout@v4
 
@@ -26,3 +26,6 @@ jobs:
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          # If PYPI_API_TOKEN secret is set, it is used; otherwise OIDC trusted publishing is used.
+          password: ${{ secrets.PYPI_API_TOKEN }}
