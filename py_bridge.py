@@ -6,6 +6,8 @@ transparent object wrappers, standard library expansions, and missing package de
 
 import sys
 import os
+import functools
+import threading
 import time as _py_time
 import datetime as _py_datetime
 import string as _py_string
@@ -265,6 +267,7 @@ HINDI_METHOD_ALIASES = {
     "manak_vichalan": "std",
 
     # Matplotlib (plt)
+    "histogram": "hist",
     "rekha": "plot",
     "bindu": "scatter",
     "stambh": "bar",
@@ -508,6 +511,103 @@ def _build_hashlib_extras():
     }
 
 
+# ---------------------------------------------------------------------------
+# GUI-thread dispatch
+#
+# IndLan may execute user code on a worker thread (e.g. the IDE runs the
+# interpreter in a background thread). GUI toolkits such as Tkinter/MATLAB...
+# matplotlib's TkAgg backend require all GUI calls to happen on the process
+# main thread. A host application (the IDE) can register a dispatcher that
+# runs a callable on its GUI main thread; pyplot calls are then routed
+# through it automatically.
+# ---------------------------------------------------------------------------
+
+_GUI_DISPATCHER = None
+
+
+def register_gui_dispatcher(dispatcher):
+    """
+    Register (or clear, with None) a callable ``dispatcher(fn)`` that executes
+    ``fn`` on the host GUI main thread and returns its result. Worker threads
+    calling into GUI-bound modules (matplotlib.pyplot) are routed through it.
+    """
+    global _GUI_DISPATCHER
+    _GUI_DISPATCHER = dispatcher
+
+
+def _run_on_gui_thread(fn):
+    """Run ``fn`` on the GUI main thread when needed, else call it directly."""
+    if _GUI_DISPATCHER is not None and threading.current_thread() is not threading.main_thread():
+        return _GUI_DISPATCHER(fn)
+    return fn()
+
+
+class _GuiDispatchModuleProxy(IndLanModuleProxy):
+    """
+    Proxy for GUI-bound modules (matplotlib.pyplot, seaborn, ...) that
+    dispatches every callable attribute to the registered GUI main-thread
+    dispatcher when invoked from a non-main thread. On the main thread (CLI,
+    REPL) or when no dispatcher is registered, calls pass through directly.
+    """
+
+    def __getattr__(self, name):
+        attr = super().__getattr__(name)
+        if callable(attr):
+            @functools.wraps(attr)
+            def _gui_call(*args, **kwargs):
+                return _run_on_gui_thread(lambda: attr(*args, **kwargs))
+            return _gui_call
+        return attr
+
+
+def _is_gui_bound_module_name(name):
+    return (
+        name == "matplotlib"
+        or name == "matplotlib.pyplot"
+        or name == "seaborn"
+        or (name or "").startswith("seaborn.")
+        or (name or "").startswith("matplotlib.pyplot")
+    )
+
+
+def is_gui_bound_object(obj):
+    """True if ``obj`` is a matplotlib/seaborn module or instance whose
+    method calls may touch the GUI and therefore must run on the main thread."""
+    try:
+        if isinstance(obj, IndLanModuleProxy):
+            return _is_gui_bound_module_name(obj.__name__)
+        if isinstance(obj, types.ModuleType):
+            return _is_gui_bound_module_name(getattr(obj, "__name__", ""))
+        return type(obj).__module__.startswith(("matplotlib", "seaborn"))
+    except Exception:
+        return False
+
+
+def gui_dispatch_method(obj, method):
+    """
+    Wrap ``method`` (a bound method or callable resolved on ``obj``) so it
+    executes on the GUI main thread when ``obj`` is GUI-bound and a dispatcher
+    is registered. Returns ``method`` unchanged otherwise.
+    """
+    if _GUI_DISPATCHER is None or not callable(method) or not is_gui_bound_object(obj):
+        return method
+
+    @functools.wraps(method)
+    def _gui_method(*args, **kwargs):
+        return _run_on_gui_thread(lambda: method(*args, **kwargs))
+
+    return _gui_method
+
+
+def _get_pyplot_proxy():
+    """Return a cached GUI-safe proxy for matplotlib.pyplot."""
+    return _wrap_module(importlib.import_module("matplotlib.pyplot"), "matplotlib.pyplot")
+
+
+def _is_seaborn_module(actual_path):
+    return actual_path == "seaborn" or actual_path.startswith("seaborn.")
+
+
 _WRAPPED_MODULES = {}
 
 
@@ -528,6 +628,17 @@ def _wrap_module(mod, actual_path):
         wrapped = IndLanModuleProxy(mod, _build_string_extras(), "string")
     elif actual_path == "hashlib":
         wrapped = IndLanModuleProxy(mod, _build_hashlib_extras(), "hashlib")
+    elif actual_path == "matplotlib.pyplot":
+        wrapped = _GuiDispatchModuleProxy(mod, module_name="matplotlib.pyplot")
+    elif _is_seaborn_module(actual_path):
+        wrapped = _GuiDispatchModuleProxy(mod, module_name=actual_path)
+    elif actual_path == "matplotlib":
+        extras = {}
+        try:
+            extras["pyplot"] = _get_pyplot_proxy()
+        except Exception:
+            pass
+        wrapped = IndLanModuleProxy(mod, extras, "matplotlib")
     else:
         return mod
     _WRAPPED_MODULES[actual_path] = wrapped

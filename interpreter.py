@@ -16,6 +16,7 @@ from py_bridge import (
     import_module_dynamic,
     resolve_from_import,
     resolve_attribute,
+    gui_dispatch_method,
     PyBridgeCallable,
     IndLanImportError,
     IndLanModuleProxy,
@@ -1396,6 +1397,7 @@ class Interpreter:
         # Resolve Python methods through the bridge so Hindi aliases work for modules too.
         found, method = resolve_attribute(obj, node.method_name, line)
         if found and callable(method):
+            method = gui_dispatch_method(obj, method)
             pos_args, kw_args = self._eval_call_args(node.args, env)
             pos_args, kw_args = self._rewrite_path_args(method, pos_args, kw_args, obj=obj, method_name=node.method_name)
             try:

@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lexer import tokenize, LexError
 from ind_parser import parse, ParseError
 from interpreter import Interpreter, IndLanRuntimeError, IndLanStoppedError, DebugController
-from py_bridge import IndLanImportError
+from py_bridge import IndLanImportError, register_gui_dispatcher
 from ide_components import (
     VERSION,
     THEMES,
@@ -113,6 +113,15 @@ class IndLanIDE(tk.Tk):
         self._build_main_layout()
         self._build_statusbar()
         self._bind_shortcuts()
+
+        # Route GUI calls (e.g. matplotlib.pyplot) from interpreter worker
+        # threads onto this Tk main thread. Tkinter objects are not
+        # thread-safe, so the worker hands work to a plain queue that the
+        # main thread drains via self.after().
+        self._gui_call_queue = queue.Queue()
+        self._accepting_gui_calls = True
+        register_gui_dispatcher(self._dispatch_gui_call)
+        self.after(50, self._pump_gui_calls)
 
         # Initial tab or project open files
         self._restore_initial_tabs()
@@ -2531,6 +2540,45 @@ class IndLanIDE(tk.Tk):
         self.bind_all("<Control-Shift-P>", lambda e: self.show_command_palette())
         self.bind_all("<Control-Shift-p>", lambda e: self.show_command_palette())
 
+    def _pump_gui_calls(self):
+        """Main-thread loop: drain queued GUI calls from worker threads."""
+        try:
+            while True:
+                fn, result_q = self._gui_call_queue.get_nowait()
+                try:
+                    result_q.put((True, fn()))
+                except Exception as exc:
+                    result_q.put((False, exc))
+        except queue.Empty:
+            pass
+        try:
+            self.after(50, self._pump_gui_calls)
+        except Exception:
+            pass
+
+    def _dispatch_gui_call(self, fn):
+        """
+        Execute ``fn`` on the Tkinter main thread and return its result.
+        Called from interpreter worker threads (e.g. matplotlib.pyplot.show()).
+        The worker blocks on a queue while the main event loop keeps running,
+        so the IDE stays responsive.
+        """
+        result_q = queue.Queue()
+        try:
+            self._gui_call_queue.put_nowait((fn, result_q))
+        except Exception:
+            return fn()
+        while True:
+            try:
+                ok, value = result_q.get(timeout=0.1)
+                break
+            except queue.Empty:
+                if not self._accepting_gui_calls:
+                    raise IndLanRuntimeError("GUI call aborted: IDE is closing")
+        if not ok:
+            raise value
+        return value
+
     def on_close(self):
         unsaved = [ed for ed in self.get_all_editors() if ed.is_modified]
         if unsaved:
@@ -2540,6 +2588,8 @@ class IndLanIDE(tk.Tk):
             if choice is True:
                 self.save_all_files()
         self.stop_execution()
+        self._accepting_gui_calls = False
+        register_gui_dispatcher(None)
         self.destroy()
 
 

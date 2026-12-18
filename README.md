@@ -387,6 +387,35 @@ plt.show()
 | `sns.lineplot()` | `sns.rekha_chitra()` |
 | `sns.heatmap()` | `sns.tapman_naksha()` |
 
+### Seaborn Functions (v2.1.5+)
+All real Seaborn functions work with full argument/keyword support:
+`scatterplot`, `lineplot`, `barplot`, `histplot`, `boxplot`, `violinplot`,
+`heatmap`, `countplot`, `pairplot`, `kdeplot`, `regplot`, `jointplot`,
+`stripplot`, `swarmplot`, `catplot`, `clustermap`, `lmplot`, `ecdfplot`,
+`displot`, `rugplot`, plus styling helpers `set_theme`, `set_style`,
+`set_context`, `set_palette`, `color_palette`, `despine`.
+
+```indlan
+aayat pandas ke_roop_mein pd
+aayat seaborn ke_roop_mein sns
+aayat matplotlib.pyplot ke_roop_mein plt
+
+maano df = pd.csv_padho("data.csv")
+sns.scatterplot(data=df, x="a", y="b")
+plt.sheershak("Analysis")
+plt.dikhao()
+```
+
+> **Note:** Boolean literals in IndLan are `sahi`/`galat` (or `true`/`false`),
+> e.g. `sns.heatmap(corr, annot=sahi)`.
+
+### Matplotlib Threading
+Plotting calls (`plt.*`, `sns.*`, and Matplotlib object methods) are automatically
+dispatched to the GUI main thread when code runs on a worker thread (e.g. inside
+the IDE), so `plt.dikhao()` / `plt.show()` never raise main-thread errors.
+CLI and REPL execution run directly on the main thread; headless environments
+can use `plt.savefig()` normally.
+
 ### Math / Ganit Aliases
 | English | Hindi Alias |
 |---|---|
