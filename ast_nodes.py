@@ -95,12 +95,11 @@ class GetAttr(Node):
         self.name = name
         self.line = line
 
-class MethodCall(Node):
+class MethodCall(Call):
     def __init__(self, obj, method_name, args, line):
+        super().__init__(GetAttr(obj, method_name, line), args, line)
         self.obj = obj
         self.method_name = method_name
-        self.args = args  # list of expr nodes or KeywordArg nodes
-        self.line = line
 
 class FunctionExpr(Node):
     """Anonymous function (used internally for fun declarations too)."""

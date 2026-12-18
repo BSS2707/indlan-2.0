@@ -1,13 +1,16 @@
 """
 IndLan Interpreter
 A tree-walking interpreter that executes the AST produced by the parser,
-with a complete Hindi + English Python ecosystem bridge.
+with a complete Hindi + English Python ecosystem bridge, script-relative path
+resolution, imported .ind modules, and integrated step-by-step debugging.
 """
 
 import sys
 import os
 import csv
 import json
+import threading
+import contextlib
 from ast_nodes import *
 from py_bridge import (
     import_module_dynamic,
@@ -15,22 +18,191 @@ from py_bridge import (
     resolve_attribute,
     PyBridgeCallable,
     IndLanImportError,
+    IndLanModuleProxy,
     HINDI_METHOD_ALIASES,
 )
 
 
 class IndLanRuntimeError(Exception):
-    def __init__(self, message, line=None):
+    def __init__(self, message, line=None, stack_trace=None):
         loc = f"[Line {line}] " if line is not None else ""
-        super().__init__(f"{loc}Runtime Error: {message}")
+        msg = f"{loc}Runtime Error: {message}"
+        if stack_trace:
+            msg = f"{msg}\n{stack_trace}"
+        super().__init__(msg)
         self.line = line
+        self.raw_message = message
+        self.stack_trace = stack_trace
+
+
+class IndLanStoppedError(Exception):
+    """Raised when execution is stopped by the user or IDE."""
+    def __init__(self, message="Program stopped by user", line=None):
+        loc = f"[Line {line}] " if line is not None else ""
+        super().__init__(f"{loc}{message}")
+        self.line = line
+
+
+class DebugController:
+    """
+    Controls breakpoints, stepping (over/into/out), pausing, stopping,
+    variable inspection, and expression evaluation on an Interpreter instance.
+    """
+    def __init__(self, breakpoints=None, on_pause=None, on_resume=None, start_paused=False):
+        # breakpoints: set of (normalized_file_or_none, line_int) or just line_int
+        self._lock = threading.Lock()
+        self.breakpoints = set(breakpoints or ())
+        self.on_pause = on_pause
+        self.on_resume = on_resume
+        self.mode = "step_into" if start_paused else "run"
+        self.step_depth = 0
+        self.stop_requested = False
+        self._resume_event = threading.Event()
+        self._resume_event.set()
+        self._paused_env = None
+        self._paused_interp = None
+        self._paused_line = None
+        self._paused_file = None
+        self._last_break_loc = None
+
+    def set_breakpoints(self, breakpoints):
+        with self._lock:
+            self.breakpoints = set(breakpoints)
+
+    def _matches_breakpoint(self, current_file, line):
+        if line is None:
+            return False
+        norm = os.path.normcase(os.path.abspath(current_file)) if current_file else None
+        with self._lock:
+            if line in self.breakpoints:
+                return True
+            if (None, line) in self.breakpoints:
+                return True
+            if norm and (norm, line) in self.breakpoints:
+                return True
+            # Also match by basename when tab file_path vs untitled matches
+            if current_file:
+                base = os.path.basename(current_file)
+                if (base, line) in self.breakpoints:
+                    return True
+        return False
+
+    def request_pause(self):
+        self.mode = "pause"
+
+    def continue_run(self):
+        self.mode = "run"
+        self._resume_event.set()
+
+    def step_into(self):
+        self.mode = "step_into"
+        self._resume_event.set()
+
+    def step_over(self):
+        if self._paused_interp is not None:
+            self.step_depth = len(self._paused_interp.call_stack)
+        self.mode = "step_over"
+        self._resume_event.set()
+
+    def step_out(self):
+        if self._paused_interp is not None:
+            self.step_depth = len(self._paused_interp.call_stack)
+        self.mode = "step_out"
+        self._resume_event.set()
+
+    def stop(self):
+        self.stop_requested = True
+        self._resume_event.set()
+
+    def is_paused(self):
+        return not self._resume_event.is_set()
+
+    def on_statement(self, node, env, interp):
+        if self.stop_requested or interp.stop_requested:
+            raise IndLanStoppedError("Program stopped by user", getattr(node, "line", None))
+
+        line = getattr(node, "line", None)
+        if line is None or line <= 0:
+            return
+
+        current_file = interp.current_file_path()
+        depth = len(interp.call_stack)
+        loc = (current_file, line)
+
+        should_pause = False
+        if self.mode == "pause" or self.mode == "step_into":
+            should_pause = True
+        elif self.mode == "step_over":
+            if depth <= self.step_depth:
+                should_pause = True
+        elif self.mode == "step_out":
+            if depth < self.step_depth:
+                should_pause = True
+
+        if not should_pause and self._matches_breakpoint(current_file, line):
+            if loc != self._last_break_loc or self.mode != "run":
+                should_pause = True
+
+        if not should_pause:
+            if loc != self._last_break_loc:
+                self._last_break_loc = None
+            return
+
+        self._last_break_loc = loc
+        self._paused_env = env
+        self._paused_interp = interp
+        self._paused_line = line
+        self._paused_file = current_file
+        self._resume_event.clear()
+
+        if self.on_pause:
+            snapshot = self.collect_variables(env)
+            stack = list(interp.call_stack) + [{"name": "<module>" if not interp.call_stack else interp.call_stack[-1]["name"], "file": current_file, "line": line}]
+            self.on_pause(current_file, line, snapshot, stack)
+
+        self._resume_event.wait()
+
+        if self.on_resume:
+            self.on_resume()
+
+        if self.stop_requested or interp.stop_requested:
+            raise IndLanStoppedError("Program stopped by user", line)
+
+    @staticmethod
+    def collect_variables(env):
+        """Collect visible variables from inner to outer scope (excluding built-in callables)."""
+        vars_out = {}
+        seen = set()
+        cur = env
+        while cur is not None:
+            is_globals = cur.parent is None
+            for k, v in cur.vars.items():
+                if k in seen:
+                    continue
+                if is_globals and callable(v) and getattr(v, "__qualname__", "").startswith("Interpreter.setup_builtins"):
+                    continue
+                seen.add(k)
+                vars_out[k] = v
+            cur = cur.parent
+        return vars_out
+
+    def evaluate_in_frame(self, expr_source):
+        if self._paused_interp is None or self._paused_env is None:
+            raise IndLanRuntimeError("Not currently paused at a breakpoint")
+        from lexer import tokenize
+        from ind_parser import Parser
+        tokens = tokenize(expr_source)
+        expr = Parser(tokens).expression()
+        return self._paused_interp.evaluate(expr, self._paused_env)
 
 
 class BreakSignal(Exception):
     pass
 
+
 class ContinueSignal(Exception):
     pass
+
 
 class ReturnSignal(Exception):
     def __init__(self, value):
@@ -73,19 +245,40 @@ class Environment:
         return False
 
 
+class IndModule:
+    """Namespace representing an imported .ind module."""
+    def __init__(self, name, file_path, env):
+        self.__name__ = name
+        self.__file__ = file_path
+        self._env = env
+
+    def get(self, name, line=None):
+        if name in self._env.vars:
+            return self._env.vars[name]
+        raise IndLanRuntimeError(f"Module '{self.__name__}' has no attribute '{name}'", line)
+
+    def __repr__(self):
+        return f"<indlan module '{self.__name__}' from '{self.__file__}'>"
+
+
 class IndFunction:
     """A user-defined function (also used for class methods)."""
 
-    def __init__(self, name, params, body, closure, interpreter, this_binding=None):
+    def __init__(self, name, params, body, closure, interpreter, this_binding=None, source_dir=None, source_file=None):
         self.name = name
         self.params = params
         self.body = body
         self.closure = closure
         self.interpreter = interpreter
         self.this_binding = this_binding  # for bound methods
+        self.source_dir = source_dir
+        self.source_file = source_file
 
     def bind(self, instance):
-        return IndFunction(self.name, self.params, self.body, self.closure, self.interpreter, this_binding=instance)
+        return IndFunction(
+            self.name, self.params, self.body, self.closure, self.interpreter,
+            this_binding=instance, source_dir=self.source_dir, source_file=self.source_file
+        )
 
     def call(self, pos_args, kw_args=None, line=None):
         kw_args = kw_args or {}
@@ -118,10 +311,29 @@ class IndFunction:
                 f"Function '{self.name}' missing required argument(s): {', '.join(missing)}", line
             )
 
+        self.interpreter.call_stack.append({
+            "name": self.name,
+            "file": self.interpreter.current_file_path(),
+            "line": line,
+        })
+        pushed_dir = False
+        pushed_file = False
+        if self.source_dir:
+            self.interpreter._dir_stack.append(self.source_dir)
+            pushed_dir = True
+        if self.source_file:
+            self.interpreter._file_stack.append(self.source_file)
+            pushed_file = True
         try:
             self.interpreter.exec_block(self.body, env)
         except ReturnSignal as r:
             return r.value
+        finally:
+            if pushed_file:
+                self.interpreter._file_stack.pop()
+            if pushed_dir:
+                self.interpreter._dir_stack.pop()
+            self.interpreter.call_stack.pop()
         return None
 
     def __repr__(self):
@@ -161,11 +373,186 @@ class IndInstance:
 
 
 class Interpreter:
-    def __init__(self, debug=False, input_func=input):
+    def __init__(self, debug=False, input_func=input, base_dir=None, current_file=None, debugger=None):
         self.debug = debug
         self.input_func = input_func
+        self.base_dir = os.path.abspath(base_dir) if base_dir else (os.path.dirname(os.path.abspath(current_file)) if current_file else None)
+        self.current_file = os.path.abspath(current_file) if current_file else None
+        self._dir_stack = [self.base_dir] if self.base_dir else []
+        self._file_stack = [self.current_file] if self.current_file else []
+        self.ind_modules = {}
+        self.debugger = debugger
+        self.stop_requested = False
+        self.call_stack = []
         self.globals = Environment()
         self.setup_builtins()
+
+    # ---------- path & stack helpers ----------
+
+    def current_base_dir(self):
+        return self._dir_stack[-1] if self._dir_stack else self.base_dir
+
+    def current_file_path(self):
+        return self._file_stack[-1] if self._file_stack else self.current_file
+
+    def resolve_path(self, path):
+        """
+        Resolve relative paths against the currently executing .ind file's directory
+        (if known), preserving absolute paths, URLs, and REPL cwd behavior.
+        """
+        if not isinstance(path, (str, os.PathLike)):
+            return path
+        p = os.fspath(path)
+        if not p or os.path.isabs(p):
+            return p
+        if isinstance(p, str) and "://" in p:
+            return p
+        base = self.current_base_dir()
+        if base:
+            return os.path.normpath(os.path.join(base, p))
+        return p
+
+    def request_stop(self):
+        self.stop_requested = True
+        if self.debugger is not None:
+            self.debugger.stop()
+
+    def format_stack_trace(self, error_line=None):
+        frames = list(self.call_stack)
+        if not frames and error_line is None:
+            return ""
+        lines = ["Stack Trace (most recent call last):"]
+        for frame in frames:
+            fname = os.path.basename(frame["file"]) if frame.get("file") else "<script>"
+            ln = frame.get("line", "?")
+            lines.append(f"  at {frame['name']}() ({fname}, line {ln})")
+        cur_f = self.current_file_path()
+        if cur_f or error_line is not None:
+            fname = os.path.basename(cur_f) if cur_f else "<script>"
+            if error_line is not None:
+                lines.append(f"  at line {error_line} in {fname}")
+        return "\n".join(lines)
+
+    def _rewrite_path_args(self, target, pos_args, kw_args, obj=None, method_name=None):
+        """
+        Resolve relative file/directory path arguments for external Python libraries
+        (e.g., pandas.read_csv, DataFrame.to_csv, plt.savefig, joblib, sqlite3, os, etc.)
+        without modifying global os.chdir().
+        """
+        if not self.current_base_dir():
+            return pos_args, kw_args
+
+        pos = list(pos_args)
+        kw = dict(kw_args)
+
+        target_name = getattr(target, "__name__", "") or (method_name or "")
+        mod_name = getattr(target, "__module__", "") or ""
+        if isinstance(obj, IndLanModuleProxy):
+            obj_mod = obj.__name__
+        else:
+            obj_mod = getattr(obj, "__name__", "") if obj is not None else ""
+
+        def _looks_like_inline_payload(val):
+            if not isinstance(val, str):
+                return False
+            s = val.lstrip()
+            return s.startswith("<") or s.startswith("{") or s.startswith("[")
+
+        # Pandas module read_* functions
+        if mod_name.startswith("pandas") or obj_mod == "pandas":
+            if target_name in (
+                "read_csv", "read_excel", "read_json", "read_html",
+                "read_parquet", "read_feather", "read_pickle", "read_table", "read_fwf",
+            ):
+                if pos and isinstance(pos[0], (str, os.PathLike)):
+                    if target_name in ("read_json", "read_html") and _looks_like_inline_payload(pos[0]):
+                        pass
+                    else:
+                        pos[0] = self.resolve_path(pos[0])
+                for k in ("filepath_or_buffer", "io", "path_or_buf", "path"):
+                    if k in kw and isinstance(kw[k], (str, os.PathLike)):
+                        if not (target_name in ("read_json", "read_html") and _looks_like_inline_payload(kw[k])):
+                            kw[k] = self.resolve_path(kw[k])
+                return pos, kw
+
+        # DataFrame / Series to_* methods
+        if target_name in ("to_csv", "to_excel", "to_json", "to_parquet", "to_pickle"):
+            if pos and isinstance(pos[0], (str, os.PathLike)):
+                pos[0] = self.resolve_path(pos[0])
+            for k in ("path_or_buf", "excel_writer", "path"):
+                if k in kw and isinstance(kw[k], (str, os.PathLike)):
+                    kw[k] = self.resolve_path(kw[k])
+            return pos, kw
+
+        # Matplotlib savefig
+        if target_name == "savefig":
+            if pos and isinstance(pos[0], (str, os.PathLike)):
+                pos[0] = self.resolve_path(pos[0])
+            if "fname" in kw and isinstance(kw["fname"], (str, os.PathLike)):
+                kw["fname"] = self.resolve_path(kw["fname"])
+            return pos, kw
+
+        # Joblib load / dump
+        if mod_name.startswith("joblib") or obj_mod == "joblib":
+            if target_name == "load":
+                if pos and isinstance(pos[0], (str, os.PathLike)):
+                    pos[0] = self.resolve_path(pos[0])
+                if "filename" in kw and isinstance(kw["filename"], (str, os.PathLike)):
+                    kw["filename"] = self.resolve_path(kw["filename"])
+            elif target_name == "dump":
+                if len(pos) >= 2 and isinstance(pos[1], (str, os.PathLike)):
+                    pos[1] = self.resolve_path(pos[1])
+                if "filename" in kw and isinstance(kw["filename"], (str, os.PathLike)):
+                    kw["filename"] = self.resolve_path(kw["filename"])
+            return pos, kw
+
+        # SQLite3 connect
+        if (mod_name.startswith("sqlite3") or obj_mod == "sqlite3") and target_name == "connect":
+            if pos and isinstance(pos[0], (str, os.PathLike)):
+                p = os.fspath(pos[0])
+                if p != ":memory:" and not (isinstance(p, str) and p.startswith("file:")):
+                    pos[0] = self.resolve_path(p)
+            if "database" in kw and isinstance(kw["database"], (str, os.PathLike)):
+                p = os.fspath(kw["database"])
+                if p != ":memory:" and not (isinstance(p, str) and p.startswith("file:")):
+                    kw["database"] = self.resolve_path(p)
+            return pos, kw
+
+        # PIL.Image.open / cv2.imread / cv2.imwrite / openpyxl.load_workbook
+        if (mod_name.startswith("PIL") and target_name == "open") or (
+            mod_name.startswith("cv2") and target_name in ("imread", "imwrite")
+        ) or (mod_name.startswith("openpyxl") and target_name == "load_workbook"):
+            if pos and isinstance(pos[0], (str, os.PathLike)):
+                pos[0] = self.resolve_path(pos[0])
+            for k in ("fp", "filename"):
+                if k in kw and isinstance(kw[k], (str, os.PathLike)):
+                    kw[k] = self.resolve_path(kw[k])
+            return pos, kw
+
+        # os and os.path filesystem operations
+        if obj_mod in ("os", "os.path") or mod_name in ("os", "ntpath", "posixpath", "genericpath"):
+            if target_name == "listdir":
+                if not pos and "path" not in kw:
+                    pos = [self.current_base_dir()]
+                elif pos and isinstance(pos[0], (str, os.PathLike)):
+                    pos[0] = self.resolve_path(pos[0])
+                elif "path" in kw and isinstance(kw["path"], (str, os.PathLike)):
+                    kw["path"] = self.resolve_path(kw["path"])
+            elif target_name in ("mkdir", "makedirs", "remove", "unlink", "rmdir", "exists", "isfile", "isdir", "getsize", "getmtime"):
+                if pos and isinstance(pos[0], (str, os.PathLike)):
+                    pos[0] = self.resolve_path(pos[0])
+                if "path" in kw and isinstance(kw["path"], (str, os.PathLike)):
+                    kw["path"] = self.resolve_path(kw["path"])
+            elif target_name == "rename":
+                if len(pos) >= 1 and isinstance(pos[0], (str, os.PathLike)):
+                    pos[0] = self.resolve_path(pos[0])
+                if len(pos) >= 2 and isinstance(pos[1], (str, os.PathLike)):
+                    pos[1] = self.resolve_path(pos[1])
+                for k in ("src", "dst"):
+                    if k in kw and isinstance(kw[k], (str, os.PathLike)):
+                        kw[k] = self.resolve_path(kw[k])
+
+        return pos, kw
 
     # ---------- built-ins ----------
 
@@ -210,6 +597,32 @@ class Interpreter:
                 return float(args[0])
             except (ValueError, TypeError, IndexError):
                 raise IndLanRuntimeError(f"Cannot convert to float: {args[0] if args else ''!r}", line)
+
+        def ind_bool(*args, **kwargs):
+            return self.truthy(args[0]) if args else False
+
+        def ind_list(*args, **kwargs):
+            if not args:
+                return []
+            return list(args[0])
+
+        def ind_dict(*args, **kwargs):
+            return dict(*args, **kwargs)
+
+        def ind_open(*args, **kwargs):
+            line = kwargs.pop("__line__", None)
+            if not args and "file" not in kwargs:
+                raise IndLanRuntimeError("open() requires a file path", line)
+            pos = list(args)
+            kw = dict(kwargs)
+            if pos:
+                pos[0] = self.resolve_path(pos[0])
+            elif "file" in kw:
+                kw["file"] = self.resolve_path(kw["file"])
+            try:
+                return open(*pos, **kw)
+            except Exception as e:
+                raise IndLanRuntimeError(f"open() failed: {e}", line) from e
 
         def ind_input(*args, **kwargs):
             prompt = self.stringify(args[0]) if args else ""
@@ -426,7 +839,8 @@ class Interpreter:
             line = kwargs.pop("__line__", None)
             if not args and "filepath" not in kwargs:
                 raise IndLanRuntimeError("csv_padho() requires a file path argument", line)
-            path = args[0] if args else kwargs["filepath"]
+            raw_path = args[0] if args else kwargs["filepath"]
+            path = self.resolve_path(raw_path)
             encoding = kwargs.get("encoding", "utf-8")
             delimiter = kwargs.get("delimiter", kwargs.get("sep", ","))
             try:
@@ -434,13 +848,14 @@ class Interpreter:
                     reader = csv.DictReader(f, delimiter=delimiter)
                     return [dict(row) for row in reader]
             except Exception as e:
-                raise IndLanRuntimeError(f"csv_padho failed to read '{path}': {e}", line)
+                raise IndLanRuntimeError(f"csv_padho failed to read '{raw_path}': {e}", line)
 
         def ind_csv_likho(*args, **kwargs):
             line = kwargs.pop("__line__", None)
             if len(args) < 2 and ("filepath" not in kwargs or "data" not in kwargs):
                 raise IndLanRuntimeError("csv_likho() requires filepath and data arguments", line)
-            path = args[0] if len(args) > 0 else kwargs["filepath"]
+            raw_path = args[0] if len(args) > 0 else kwargs["filepath"]
+            path = self.resolve_path(raw_path)
             data = args[1] if len(args) > 1 else kwargs["data"]
             encoding = kwargs.get("encoding", "utf-8")
             delimiter = kwargs.get("delimiter", kwargs.get("sep", ","))
@@ -450,7 +865,7 @@ class Interpreter:
                     data.to_csv(path, index=kwargs.get("index", False), sep=delimiter, encoding=encoding)
                     return None
                 except Exception as e:
-                    raise IndLanRuntimeError(f"csv_likho failed to write DataFrame to '{path}': {e}", line)
+                    raise IndLanRuntimeError(f"csv_likho failed to write DataFrame to '{raw_path}': {e}", line)
             try:
                 with open(path, "w", encoding=encoding, newline="") as f:
                     if not data:
@@ -468,13 +883,14 @@ class Interpreter:
                             f.write(str(item) + "\n")
                 return None
             except Exception as e:
-                raise IndLanRuntimeError(f"csv_likho failed to write '{path}': {e}", line)
+                raise IndLanRuntimeError(f"csv_likho failed to write '{raw_path}': {e}", line)
 
         def ind_csv_jodo(*args, **kwargs):
             line = kwargs.pop("__line__", None)
             if len(args) < 2:
                 raise IndLanRuntimeError("csv_jodo() expects filepath and row", line)
-            path, row = args[0], args[1]
+            raw_path, row = args[0], args[1]
+            path = self.resolve_path(raw_path)
             encoding = kwargs.get("encoding", "utf-8")
             delimiter = kwargs.get("delimiter", kwargs.get("sep", ","))
             try:
@@ -532,18 +948,20 @@ class Interpreter:
             line = kwargs.pop("__line__", None)
             if not args and "filepath" not in kwargs:
                 raise IndLanRuntimeError("json_padho() requires a file path argument", line)
-            path = args[0] if args else kwargs["filepath"]
+            raw_path = args[0] if args else kwargs["filepath"]
+            path = self.resolve_path(raw_path)
             try:
                 with open(path, "r", encoding="utf-8") as f:
                     return json.load(f)
             except Exception as e:
-                raise IndLanRuntimeError(f"json_padho failed to read '{path}': {e}", line)
+                raise IndLanRuntimeError(f"json_padho failed to read '{raw_path}': {e}", line)
 
         def ind_json_likho(*args, **kwargs):
             line = kwargs.pop("__line__", None)
             if len(args) < 2 and ("filepath" not in kwargs or "data" not in kwargs):
                 raise IndLanRuntimeError("json_likho() requires filepath and data arguments", line)
-            path = args[0] if len(args) > 0 else kwargs["filepath"]
+            raw_path = args[0] if len(args) > 0 else kwargs["filepath"]
+            path = self.resolve_path(raw_path)
             data = args[1] if len(args) > 1 else kwargs["data"]
             indent = kwargs.get("indent", 2)
             try:
@@ -551,14 +969,15 @@ class Interpreter:
                     json.dump(data, f, indent=indent, default=str)
                 return None
             except Exception as e:
-                raise IndLanRuntimeError(f"json_likho failed to write '{path}': {e}", line)
+                raise IndLanRuntimeError(f"json_likho failed to write '{raw_path}': {e}", line)
 
         # Native Excel Functions
         def ind_excel_padho(*args, **kwargs):
             line = kwargs.pop("__line__", None)
             if not args and "filepath" not in kwargs:
                 raise IndLanRuntimeError("excel_padho() requires a file path argument", line)
-            path = args[0] if args else kwargs["filepath"]
+            raw_path = args[0] if args else kwargs["filepath"]
+            path = self.resolve_path(raw_path)
             try:
                 import pandas as pd
                 return pd.read_excel(path, **kwargs)
@@ -585,7 +1004,8 @@ class Interpreter:
             line = kwargs.pop("__line__", None)
             if len(args) < 2 and ("filepath" not in kwargs or "data" not in kwargs):
                 raise IndLanRuntimeError("excel_likho() requires filepath and data arguments", line)
-            path = args[0] if len(args) > 0 else kwargs["filepath"]
+            raw_path = args[0] if len(args) > 0 else kwargs["filepath"]
+            path = self.resolve_path(raw_path)
             data = args[1] if len(args) > 1 else kwargs["data"]
             if hasattr(data, "to_excel"):
                 try:
@@ -631,6 +1051,10 @@ class Interpreter:
             "str": ind_str,
             "int": ind_int,
             "float": ind_float,
+            "bool": ind_bool,
+            "list": ind_list,
+            "dict": ind_dict,
+            "open": ind_open,
             "input": ind_input,
             "aalao": ind_input,
             "input_int": ind_number_dalao,
@@ -678,6 +1102,10 @@ class Interpreter:
     # ---------- statement execution ----------
 
     def execute(self, node, env):
+        if self.stop_requested:
+            raise IndLanStoppedError("Program stopped by user", getattr(node, "line", None))
+        if self.debugger is not None:
+            self.debugger.on_statement(node, env, self)
         method = getattr(self, f"exec_{type(node).__name__}", None)
         if method is None:
             raise IndLanRuntimeError(f"No executor for statement {type(node).__name__}")
@@ -691,24 +1119,99 @@ class Interpreter:
         inner = Environment(env)
         self.exec_block(node, inner)
 
+    def _find_ind_module_file(self, module_path):
+        rel_ind = module_path.replace(".", os.sep) + ".ind"
+        search_roots = []
+        base = self.current_base_dir()
+        if base:
+            search_roots.append(base)
+        cwd = os.getcwd()
+        if cwd not in search_roots:
+            search_roots.append(cwd)
+        for root in search_roots:
+            candidate = os.path.normpath(os.path.join(root, rel_ind))
+            if os.path.isfile(candidate):
+                return os.path.abspath(candidate)
+        return None
+
+    def _load_ind_module(self, module_path, ind_file_path, line=None):
+        abs_path = os.path.abspath(ind_file_path)
+        if abs_path in self.ind_modules:
+            return self.ind_modules[abs_path]
+
+        from lexer import tokenize
+        from ind_parser import parse
+        with open(abs_path, "r", encoding="utf-8") as f:
+            source = f.read()
+
+        mod_env = Environment(self.globals)
+        mod = IndModule(module_path, abs_path, mod_env)
+        self.ind_modules[abs_path] = mod
+
+        mod_dir = os.path.dirname(abs_path)
+        self._dir_stack.append(mod_dir)
+        self._file_stack.append(abs_path)
+        try:
+            tokens = tokenize(source)
+            program = parse(tokens)
+            for stmt in program.statements:
+                self.execute(stmt, mod_env)
+        except Exception:
+            self.ind_modules.pop(abs_path, None)
+            raise
+        finally:
+            self._file_stack.pop()
+            self._dir_stack.pop()
+        return mod
+
+    @contextlib.contextmanager
+    def _with_local_sys_path(self):
+        base = self.current_base_dir()
+        added = False
+        if base and base not in sys.path:
+            sys.path.insert(0, base)
+            added = True
+        try:
+            yield
+        finally:
+            if added and base in sys.path:
+                sys.path.remove(base)
+
     def exec_ImportStmt(self, node, env):
-        mod = import_module_dynamic(node.module_path, node.line)
+        ind_file = self._find_ind_module_file(node.module_path)
+        if ind_file:
+            mod = self._load_ind_module(node.module_path, ind_file, node.line)
+            target_name = node.alias if node.alias else node.module_path.split(".")[-1]
+            env.define(target_name, mod)
+            return
+
+        with self._with_local_sys_path():
+            mod = import_module_dynamic(node.module_path, node.line)
         if node.alias:
             env.define(node.alias, mod)
         else:
-            # e.g. import pandas -> define 'pandas'
-            # e.g. import matplotlib.pyplot -> define 'matplotlib' and 'pyplot'
             parts = node.module_path.split(".")
-            root_mod = import_module_dynamic(parts[0], node.line)
+            with self._with_local_sys_path():
+                root_mod = import_module_dynamic(parts[0], node.line)
             env.define(parts[0], root_mod)
             if len(parts) > 1:
                 env.define(parts[-1], mod)
 
     def exec_FromImportStmt(self, node, env):
-        for item_name, alias in node.items:
-            obj = resolve_from_import(node.module_path, item_name, node.line)
-            target_name = alias if alias else item_name
-            env.define(target_name, obj)
+        ind_file = self._find_ind_module_file(node.module_path)
+        if ind_file:
+            mod = self._load_ind_module(node.module_path, ind_file, node.line)
+            for item_name, alias in node.items:
+                obj = mod.get(item_name, node.line)
+                target_name = alias if alias else item_name
+                env.define(target_name, obj)
+            return
+
+        with self._with_local_sys_path():
+            for item_name, alias in node.items:
+                obj = resolve_from_import(node.module_path, item_name, node.line)
+                target_name = alias if alias else item_name
+                env.define(target_name, obj)
 
     def exec_LetStmt(self, node, env):
         value = self.evaluate(node.value, env)
@@ -730,13 +1233,21 @@ class Interpreter:
         self.evaluate(node.expr, env)
 
     def exec_FunDecl(self, node, env):
-        fn = IndFunction(node.name, node.params, node.body, env, self)
+        fn = IndFunction(
+            node.name, node.params, node.body, env, self,
+            source_dir=self.current_base_dir(), source_file=self.current_file_path()
+        )
         env.define(node.name, fn)
 
     def exec_ClassDecl(self, node, env):
         methods = {}
+        cur_dir = self.current_base_dir()
+        cur_file = self.current_file_path()
         for m in node.methods:
-            methods[m.name] = IndFunction(m.name, m.params, m.body, env, self)
+            methods[m.name] = IndFunction(
+                m.name, m.params, m.body, env, self,
+                source_dir=cur_dir, source_file=cur_file
+            )
         klass = IndClass(node.name, methods)
         env.define(node.name, klass)
 
@@ -752,6 +1263,8 @@ class Interpreter:
 
     def exec_WhileStmt(self, node, env):
         while self.truthy(self.evaluate(node.condition, env)):
+            if self.stop_requested:
+                raise IndLanStoppedError("Program stopped by user", node.line)
             inner = Environment(env)
             try:
                 self.exec_block(node.body, inner)
@@ -762,6 +1275,8 @@ class Interpreter:
 
     def exec_DoWhileStmt(self, node, env):
         while True:
+            if self.stop_requested:
+                raise IndLanStoppedError("Program stopped by user", node.line)
             inner = Environment(env)
             try:
                 self.exec_block(node.body, inner)
@@ -799,8 +1314,10 @@ class Interpreter:
         elif hasattr(iterable, "__iter__"):
             items = list(iterable)
         else:
-            raise IndLanRuntimeError(f"Cannot iterate over this value", node.line)
+            raise IndLanRuntimeError("Cannot iterate over this value", node.line)
         for item in items:
+            if self.stop_requested:
+                raise IndLanStoppedError("Program stopped by user", node.line)
             inner = Environment(env)
             inner.define(node.var_name, item)
             try:
@@ -828,37 +1345,70 @@ class Interpreter:
             raise IndLanRuntimeError(f"No evaluator for expression {type(node).__name__}")
         return method(node, env)
 
+    def _eval_call_args(self, args, env):
+        pos_args = []
+        kw_args = {}
+        for a in args:
+            if isinstance(a, KeywordArg):
+                kw_args[a.name] = self.evaluate(a.value, env)
+            else:
+                pos_args.append(self.evaluate(a, env))
+        return pos_args, kw_args
+
     def eval_MethodCall(self, node, env):
         obj = self.evaluate(node.obj, env)
         line = node.line
-        
+
+        # Handle IndLan class instance method calls
+        if isinstance(obj, IndInstance):
+            method = obj.get(node.method_name, line)
+            pos_args, kw_args = self._eval_call_args(node.args, env)
+            if isinstance(method, IndFunction):
+                return method.call(pos_args, kw_args, line)
+            if callable(method):
+                return method(*pos_args, **kw_args)
+            raise IndLanRuntimeError(f"'{node.method_name}' is not callable on '{obj.klass.name}'", line)
+
+        # Handle imported .ind module function calls
+        if isinstance(obj, IndModule):
+            member = obj.get(node.method_name, line)
+            pos_args, kw_args = self._eval_call_args(node.args, env)
+            if isinstance(member, IndFunction):
+                return member.call(pos_args, kw_args, line)
+            if isinstance(member, IndClass):
+                instance = IndInstance(member)
+                init = member.find_method("init")
+                if init is not None:
+                    init.bind(instance).call(pos_args, kw_args, line)
+                return instance
+            if callable(member):
+                return member(*pos_args, **kw_args)
+            raise IndLanRuntimeError(f"'{node.method_name}' is not callable in module '{obj.__name__}'", line)
+
         # Handle string methods
         if isinstance(obj, str):
             return self.eval_string_method(obj, node.method_name, node.args, line, env)
-        
+
         # Handle list methods
         if isinstance(obj, list):
             return self.eval_list_method(obj, node.method_name, node.args, line, env)
-        
+
         # Resolve Python methods through the bridge so Hindi aliases work for modules too.
         found, method = resolve_attribute(obj, node.method_name, line)
-        if found:
-            if callable(method):
-                pos_args = []
-                kw_args = {}
-                for a in node.args:
-                    if isinstance(a, KeywordArg):
-                        kw_args[a.name] = self.evaluate(a.value, env)
-                    else:
-                        pos_args.append(self.evaluate(a, env))
-                try:
-                    return method(*pos_args, **kw_args)
-                except Exception as e:
-                    raise IndLanRuntimeError(f"Error calling method '{node.method_name}': {e}", line) from e
-        
+        if found and callable(method):
+            pos_args, kw_args = self._eval_call_args(node.args, env)
+            pos_args, kw_args = self._rewrite_path_args(method, pos_args, kw_args, obj=obj, method_name=node.method_name)
+            try:
+                return method(*pos_args, **kw_args)
+            except IndLanRuntimeError:
+                raise
+            except Exception as e:
+                raise IndLanRuntimeError(f"Error calling method '{node.method_name}': {e}", line, self.format_stack_trace(line)) from e
+
         raise IndLanRuntimeError(
             f"Object of type '{type(obj).__name__}' has no method '{node.method_name}'",
-            line
+            line,
+            self.format_stack_trace(line)
         )
 
     def eval_NumberLit(self, node, env):
@@ -868,9 +1418,7 @@ class Interpreter:
         return node.value
 
     def eval_FString(self, node, env):
-        # Evaluate all expressions
         values = [self.stringify(self.evaluate(expr, env)) for expr in node.expressions]
-        # Substitute into template
         result = node.template
         for value in values:
             result = result.replace("{}", value, 1)
@@ -898,11 +1446,21 @@ class Interpreter:
     def eval_UnaryOp(self, node, env):
         val = self.evaluate(node.operand, env)
         if node.op == "-":
-            self.check_number(val, node.line)
-            return -val
+            if self._is_primitive_num(val):
+                return -val
+            if not isinstance(val, (bool, str, list, dict)) and val is not None:
+                try:
+                    return -val
+                except Exception:
+                    pass
+            raise IndLanRuntimeError(f"Expected a number, got {self.stringify(val)}", node.line)
         if node.op == "not":
             return not self.truthy(val)
         raise IndLanRuntimeError(f"Unknown unary operator '{node.op}'", node.line)
+
+    @staticmethod
+    def _is_primitive_num(val):
+        return isinstance(val, (int, float)) and not isinstance(val, bool)
 
     def eval_BinOp(self, node, env):
         left = self.evaluate(node.left, env)
@@ -915,38 +1473,89 @@ class Interpreter:
                 return self.stringify(left) + self.stringify(right)
             if isinstance(left, list) and isinstance(right, list):
                 return left + right
-            self.check_number(left, line); self.check_number(right, line)
-            return left + right
+            if self._is_primitive_num(left) and self._is_primitive_num(right):
+                return left + right
+            if not isinstance(left, (bool, list, dict)) and not isinstance(right, (bool, list, dict)) and left is not None and right is not None:
+                try:
+                    return left + right
+                except Exception as e:
+                    raise IndLanRuntimeError(str(e), line) from e
+            self.check_number(left, line)
+            self.check_number(right, line)
+
         if op == "-":
-            self.check_number(left, line); self.check_number(right, line)
-            return left - right
+            if self._is_primitive_num(left) and self._is_primitive_num(right):
+                return left - right
+            if not isinstance(left, (bool, str, list, dict)) and not isinstance(right, (bool, str, list, dict)) and left is not None and right is not None:
+                try:
+                    return left - right
+                except Exception as e:
+                    raise IndLanRuntimeError(str(e), line) from e
+            self.check_number(left, line)
+            self.check_number(right, line)
+
         if op == "*":
-            # String repetition: str * int
-            if isinstance(left, str) and isinstance(right, (int, float)):
+            if isinstance(left, str) and isinstance(right, (int, float)) and not isinstance(right, bool):
                 return left * int(right)
-            if isinstance(left, (int, float)) and isinstance(right, str):
+            if isinstance(left, (int, float)) and not isinstance(left, bool) and isinstance(right, str):
                 return int(left) * right
-            self.check_number(left, line); self.check_number(right, line)
-            return left * right
+            if self._is_primitive_num(left) and self._is_primitive_num(right):
+                return left * right
+            if not isinstance(left, (bool, str, list, dict)) and not isinstance(right, (bool, str, list, dict)) and left is not None and right is not None:
+                try:
+                    return left * right
+                except Exception as e:
+                    raise IndLanRuntimeError(str(e), line) from e
+            self.check_number(left, line)
+            self.check_number(right, line)
+
         if op == "**":
-            self.check_number(left, line); self.check_number(right, line)
-            result = left ** right
-            if isinstance(left, int) and isinstance(right, int) and right >= 0:
-                return int(result)
-            return result
+            if self._is_primitive_num(left) and self._is_primitive_num(right):
+                result = left ** right
+                if isinstance(left, int) and isinstance(right, int) and right >= 0:
+                    return int(result)
+                return result
+            if not isinstance(left, (bool, str, list, dict)) and not isinstance(right, (bool, str, list, dict)) and left is not None and right is not None:
+                try:
+                    return left ** right
+                except Exception as e:
+                    raise IndLanRuntimeError(str(e), line) from e
+            self.check_number(left, line)
+            self.check_number(right, line)
+
         if op == "/":
-            self.check_number(left, line); self.check_number(right, line)
-            if right == 0:
-                raise IndLanRuntimeError("Division by zero", line)
-            result = left / right
-            if isinstance(left, int) and isinstance(right, int) and left % right == 0:
-                return int(result)
-            return round(result, 10)
+            if self._is_primitive_num(left) and self._is_primitive_num(right):
+                if right == 0:
+                    raise IndLanRuntimeError("Division by zero", line)
+                result = left / right
+                if isinstance(left, int) and isinstance(right, int) and left % right == 0:
+                    return int(result)
+                return round(result, 10)
+            if not isinstance(left, (bool, str, list, dict)) and not isinstance(right, (bool, str, list, dict)) and left is not None and right is not None:
+                try:
+                    return left / right
+                except ZeroDivisionError:
+                    raise IndLanRuntimeError("Division by zero", line)
+                except Exception as e:
+                    raise IndLanRuntimeError(str(e), line) from e
+            self.check_number(left, line)
+            self.check_number(right, line)
+
         if op == "%":
-            self.check_number(left, line); self.check_number(right, line)
-            if right == 0:
-                raise IndLanRuntimeError("Modulo by zero", line)
-            return left % right
+            if self._is_primitive_num(left) and self._is_primitive_num(right):
+                if right == 0:
+                    raise IndLanRuntimeError("Modulo by zero", line)
+                return left % right
+            if not isinstance(left, (bool, str, list, dict)) and not isinstance(right, (bool, str, list, dict)) and left is not None and right is not None:
+                try:
+                    return left % right
+                except ZeroDivisionError:
+                    raise IndLanRuntimeError("Modulo by zero", line)
+                except Exception as e:
+                    raise IndLanRuntimeError(str(e), line) from e
+            self.check_number(left, line)
+            self.check_number(right, line)
+
         if op == "==":
             return self.is_equal(left, right)
         if op == "!=":
@@ -1022,13 +1631,7 @@ class Interpreter:
 
     def eval_Call(self, node, env):
         line = node.line
-        pos_args = []
-        kw_args = {}
-        for a in node.args:
-            if isinstance(a, KeywordArg):
-                kw_args[a.name] = self.evaluate(a.value, env)
-            else:
-                pos_args.append(self.evaluate(a, env))
+        pos_args, kw_args = self._eval_call_args(node.args, env)
 
         # Check if callee is an IndClass instantiation
         if isinstance(node.callee, Identifier) and env.has(node.callee.name):
@@ -1042,10 +1645,18 @@ class Interpreter:
 
         callee = self.evaluate(node.callee, env)
 
+        if isinstance(callee, IndClass):
+            instance = IndInstance(callee)
+            init = callee.find_method("init")
+            if init is not None:
+                init.bind(instance).call(pos_args, kw_args, line)
+            return instance
+
         if isinstance(callee, IndFunction):
             return callee.call(pos_args, kw_args, line)
 
         if isinstance(callee, PyBridgeCallable):
+            pos_args, kw_args = self._rewrite_path_args(callee.target, pos_args, kw_args, method_name=callee.name)
             try:
                 return callee(*pos_args, **kw_args)
             except IndLanRuntimeError:
@@ -1054,9 +1665,10 @@ class Interpreter:
                 if self.debug:
                     import traceback
                     traceback.print_exc()
-                raise IndLanRuntimeError(f"Error calling {callee.name}: {e}", line) from e
+                raise IndLanRuntimeError(f"Error calling {callee.name}: {e}", line, self.format_stack_trace(line)) from e
 
         if callable(callee):
+            pos_args, kw_args = self._rewrite_path_args(callee, pos_args, kw_args)
             try:
                 return callee(*pos_args, **kw_args)
             except IndLanRuntimeError:
@@ -1066,7 +1678,7 @@ class Interpreter:
                     import traceback
                     traceback.print_exc()
                 name = getattr(callee, "__name__", str(callee))
-                raise IndLanRuntimeError(f"Error calling '{name}': {e}", line) from e
+                raise IndLanRuntimeError(f"Error calling '{name}': {e}", line, self.format_stack_trace(line)) from e
 
         raise IndLanRuntimeError(f"'{self.stringify(callee)}' is not callable", line)
 
@@ -1099,6 +1711,8 @@ class Interpreter:
         obj = self.evaluate(node.obj, env)
         if isinstance(obj, IndInstance):
             return obj.get(node.name, node.line)
+        if isinstance(obj, IndModule):
+            return obj.get(node.name, node.line)
 
         # Python object/module/type attribute resolution
         found, val = resolve_attribute(obj, node.name, node.line)
@@ -1113,106 +1727,134 @@ class Interpreter:
         )
 
     def eval_string_method(self, obj, method_name, args, line, env):
-        # Evaluate arguments
         pos_args = []
         for a in args:
             if isinstance(a, KeywordArg):
                 raise IndLanRuntimeError("String methods don't support keyword arguments", line)
             pos_args.append(self.evaluate(a, env))
-        
+
         if method_name == "upper":
             if pos_args:
                 raise IndLanRuntimeError("upper() takes no arguments", line)
             return obj.upper()
-        
+
         if method_name == "lower":
             if pos_args:
                 raise IndLanRuntimeError("lower() takes no arguments", line)
             return obj.lower()
-        
+
+        if method_name == "title":
+            if pos_args:
+                raise IndLanRuntimeError("title() takes no arguments", line)
+            return obj.title()
+
+        if method_name == "capitalize":
+            if pos_args:
+                raise IndLanRuntimeError("capitalize() takes no arguments", line)
+            return obj.capitalize()
+
         if method_name == "strip":
             if len(pos_args) > 1:
                 raise IndLanRuntimeError("strip() takes at most 1 argument", line)
             return obj.strip(pos_args[0] if pos_args else None)
-        
+
         if method_name == "lstrip":
             if len(pos_args) > 1:
                 raise IndLanRuntimeError("lstrip() takes at most 1 argument", line)
             return obj.lstrip(pos_args[0] if pos_args else None)
-        
+
         if method_name == "rstrip":
             if len(pos_args) > 1:
                 raise IndLanRuntimeError("rstrip() takes at most 1 argument", line)
             return obj.rstrip(pos_args[0] if pos_args else None)
-        
+
         if method_name == "replace":
-            if len(pos_args) != 2:
-                raise IndLanRuntimeError("replace() requires 2 arguments (old, new)", line)
-            return obj.replace(pos_args[0], pos_args[1])
-        
+            if len(pos_args) not in (2, 3):
+                raise IndLanRuntimeError("replace() requires 2 or 3 arguments (old, new, count?)", line)
+            return obj.replace(*pos_args)
+
         if method_name == "split":
-            if len(pos_args) > 1:
-                raise IndLanRuntimeError("split() takes at most 1 argument", line)
-            return obj.split(pos_args[0] if pos_args else None)
-        
+            if len(pos_args) > 2:
+                raise IndLanRuntimeError("split() takes at most 2 arguments", line)
+            return obj.split(*pos_args)
+
+        if method_name == "join":
+            if len(pos_args) != 1:
+                raise IndLanRuntimeError("join() requires 1 iterable argument", line)
+            return obj.join(str(x) if not isinstance(x, str) else x for x in pos_args[0])
+
         if method_name == "startswith":
-            if len(pos_args) != 1:
-                raise IndLanRuntimeError("startswith() requires 1 argument", line)
-            return obj.startswith(pos_args[0])
-        
+            if len(pos_args) < 1 or len(pos_args) > 3:
+                raise IndLanRuntimeError("startswith() requires 1 to 3 arguments", line)
+            return obj.startswith(*pos_args)
+
         if method_name == "endswith":
-            if len(pos_args) != 1:
-                raise IndLanRuntimeError("endswith() requires 1 argument", line)
-            return obj.endswith(pos_args[0])
-        
+            if len(pos_args) < 1 or len(pos_args) > 3:
+                raise IndLanRuntimeError("endswith() requires 1 to 3 arguments", line)
+            return obj.endswith(*pos_args)
+
         if method_name == "find":
-            if len(pos_args) != 1:
-                raise IndLanRuntimeError("find() requires 1 argument", line)
-            return obj.find(pos_args[0])
-        
+            if len(pos_args) < 1 or len(pos_args) > 3:
+                raise IndLanRuntimeError("find() requires 1 to 3 arguments", line)
+            return obj.find(*pos_args)
+
+        if method_name == "count":
+            if len(pos_args) < 1 or len(pos_args) > 3:
+                raise IndLanRuntimeError("count() requires 1 to 3 arguments", line)
+            return obj.count(*pos_args)
+
+        if method_name == "encode":
+            if len(pos_args) > 2:
+                raise IndLanRuntimeError("encode() takes at most 2 arguments", line)
+            return obj.encode(*pos_args)
+
         raise IndLanRuntimeError(f"String has no method '{method_name}'", line)
 
     def eval_list_method(self, obj, method_name, args, line, env):
-        # Evaluate arguments
         pos_args = []
         for a in args:
             if isinstance(a, KeywordArg):
                 raise IndLanRuntimeError("List methods don't support keyword arguments", line)
             pos_args.append(self.evaluate(a, env))
-        
-        if method_name == "append":
+
+        if method_name in ("append", "jodo"):
             if len(pos_args) != 1:
                 raise IndLanRuntimeError("append() requires 1 argument", line)
             obj.append(pos_args[0])
             return obj
-        
-        if method_name == "pop":
+
+        if method_name in ("pop", "hatao"):
             if len(pos_args) > 1:
                 raise IndLanRuntimeError("pop() takes at most 1 argument", line)
             return obj.pop(pos_args[0] if pos_args else -1)
-        
-        if method_name == "sort":
+
+        if method_name in ("sort", "kramit_karo"):
             if pos_args:
                 raise IndLanRuntimeError("sort() takes no arguments", line)
             obj.sort()
             return obj
-        
+
         if method_name == "reverse":
             if pos_args:
                 raise IndLanRuntimeError("reverse() takes no arguments", line)
             obj.reverse()
             return obj
-        
+
         if method_name == "contains":
             if len(pos_args) != 1:
                 raise IndLanRuntimeError("contains() requires 1 argument", line)
             return pos_args[0] in obj
-        
+
         if method_name == "len":
             if pos_args:
                 raise IndLanRuntimeError("len() takes no arguments", line)
             return len(obj)
-        
+
+        if method_name == "count":
+            if len(pos_args) != 1:
+                raise IndLanRuntimeError("count() requires 1 argument", line)
+            return obj.count(pos_args[0])
+
         raise IndLanRuntimeError(f"List has no method '{method_name}'", line)
 
     # ---------- helpers ----------
@@ -1224,9 +1866,9 @@ class Interpreter:
     def truthy(self, val):
         if val is None or val is False:
             return False
-        if val == 0:
+        if isinstance(val, (int, float)) and val == 0:
             return False
-        if val == "":
+        if isinstance(val, str) and val == "":
             return False
         if isinstance(val, (list, dict)) and len(val) == 0:
             return False
@@ -1273,5 +1915,6 @@ class Wrapped(Node):
 
 def _eval_wrapped(self, node, env):
     return node.value
+
 
 Interpreter.eval_Wrapped = _eval_wrapped

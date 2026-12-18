@@ -1,4 +1,5 @@
 ast_nodes
+ide_components
 ind_parser
 indlan
 indlan_ide

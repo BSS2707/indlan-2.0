@@ -23,7 +23,7 @@ classifiers = [
 dependencies = []
 
 [tool.setuptools]
-py-modules = ["ast_nodes", "indlan", "indlan_ide", "ind_parser", "interpreter", "lexer", "py_bridge"]
+py-modules = ["ast_nodes", "ide_components", "indlan", "indlan_ide", "ind_parser", "interpreter", "lexer", "py_bridge"]
 
 [project.scripts]
 indlan = "indlan:main"

@@ -1,13 +1,17 @@
 """
 IndLan Python Bridge
 Provides generic dynamic Python module importing, Hindi-English alias resolution,
-transparent object wrappers, and missing package detection.
+transparent object wrappers, standard library expansions, and missing package detection.
 """
 
 import sys
 import os
+import time as _py_time
+import datetime as _py_datetime
+import string as _py_string
+import hashlib as _py_hashlib
 import importlib
-import inspect
+import types
 
 
 class IndLanImportError(Exception):
@@ -48,6 +52,154 @@ PACKAGE_EXTRAS_MAP = {
 # Module name aliases (e.g. ganit -> math)
 MODULE_ALIASES = {
     "ganit": "math",
+    "samay": "time",
+    "tarikh": "datetime",
+    "sankhyiki": "statistics",
+    "panchang": "calendar",
+}
+
+# Module-specific alias dictionaries (checked before global HINDI_METHOD_ALIASES to avoid collisions)
+MODULE_SPECIFIC_ALIASES = {
+    "random": {
+        "ank": "random",
+        "purnank": "randint",
+        "kram_ank": "randrange",
+        "chuno": "choice",
+        "kai_chuno": "choices",
+        "milao": "shuffle",
+        "namuna": "sample",
+        "dashamlav": "uniform",
+        "beej": "seed",
+    },
+    "numpy.random": {
+        "ank": "random",
+        "purnank": "randint",
+        "chuno": "choice",
+        "milao": "shuffle",
+        "beej": "seed",
+        "dashamlav": "uniform",
+    },
+    "math": {
+        "vargmool": "sqrt",
+        "ghat": "pow",
+        "factorial": "factorial",
+        "upar": "ceil",
+        "upar_purnank": "ceil",
+        "neeche": "floor",
+        "neeche_purnank": "floor",
+        "nirapeksh": "fabs",
+        "gcd": "gcd",
+        "sin": "sin",
+        "cos": "cos",
+        "tan": "tan",
+        "jya": "sin",
+        "kojya": "cos",
+        "sparshrekha": "tan",
+        "log": "log",
+        "exp": "exp",
+        "ghatank": "exp",
+        "degrees": "degrees",
+        "radians": "radians",
+        "pai": "pi",
+        "aadhar": "e",
+    },
+    "os": {
+        "vartaman_folder": "getcwd",
+        "suchi": "listdir",
+        "folder_banao": "mkdir",
+        "folders_banao": "makedirs",
+        "mitao": "remove",
+        "naam_badlo": "rename",
+        "maujood_hai": "exists",
+        "file_hai": "isfile",
+        "folder_hai": "isdir",
+        "size": "getsize",
+        "paryavaran": "getenv",
+        "badlav_samay": "getmtime",
+        "file_naam": "basename",
+        "folder_path": "dirname",
+        "path_jodo": "join",
+    },
+    "os.path": {
+        "maujood_hai": "exists",
+        "file_hai": "isfile",
+        "folder_hai": "isdir",
+        "size": "getsize",
+        "badlav_samay": "getmtime",
+        "file_naam": "basename",
+        "folder_path": "dirname",
+        "path_jodo": "join",
+    },
+    "time": {
+        "samay": "time",
+        "rukna": "sleep",
+        "abhi": "now",
+        "aaj": "today",
+        "tarikh": "date",
+        "varsh": "year",
+        "mahina": "month",
+        "din": "day",
+        "ghanta": "hour",
+        "samay_chinh": "timestamp",
+        "samay_format": "strftime",
+        "samay_padho": "strptime",
+        "saptah_din": "weekday",
+    },
+    "datetime": {
+        "samay": "time",
+        "rukna": "sleep",
+        "abhi": "now",
+        "aaj": "today",
+        "tarikh": "date",
+        "varsh": "year",
+        "mahina": "month",
+        "din": "day",
+        "ghanta": "hour",
+        "samay_chinh": "timestamp",
+        "samay_format": "strftime",
+        "samay_padho": "strptime",
+        "saptah_din": "weekday",
+    },
+    "statistics": {
+        "ausat": "mean",
+        "madhya": "mean",
+        "madhyika": "median",
+        "bahulak": "mode",
+        "prasar": "variance",
+        "manak_vichalan": "stdev",
+    },
+    "calendar": {
+        "mahina": "month",
+        "varsh_patra": "calendar",
+        "adhivarsh": "isleap",
+        "saptah_din": "weekday",
+    },
+    "pandas": {
+        "csv_padho": "read_csv",
+        "excel_padho": "read_excel",
+        "json_padho": "read_json",
+        "html_padho": "read_html",
+        "dataframe": "DataFrame",
+        "shrankhla": "Series",
+        "milao": "merge",
+    },
+    "numpy": {
+        "sarni": "array",
+        "kram": "arange",
+        "shunya": "zeros",
+        "ek": "ones",
+        "samantar_kram": "linspace",
+        "aakar_badlo": "reshape",
+        "madhya": "mean",
+        "ausat": "mean",
+        "madhyika": "median",
+        "yog": "sum",
+        "adhiktam": "max",
+        "nyuntam": "min",
+        "nyunatam": "min",
+        "manak_vichalan": "std",
+        "vargmool": "sqrt",
+    },
 }
 
 # Comprehensive Hindi to English method, function, and property aliases
@@ -76,18 +228,26 @@ HINDI_METHOD_ALIASES = {
 
     # Pandas module & DataFrame / Series methods & properties
     "csv_padho": "read_csv",
+    "csv_likho": "to_csv",
+    "excel_padho": "read_excel",
+    "excel_likho": "to_excel",
+    "json_padho": "read_json",
+    "json_likho": "to_json",
+    "html_padho": "read_html",
     "dataframe": "DataFrame",
     "shrankhla": "Series",
-    "excel_padho": "read_excel",
-    "json_padho": "read_json",
-    "csv_likho": "to_csv",
-    "excel_likho": "to_excel",
-    "json_likho": "to_json",
+    "shuru": "head",
     "shuru_ke": "head",
+    "aakhir": "tail",
     "ant_ke": "tail",
-    "khali_bharo": "fillna",
-    "maan_kramit_karo": "sort_values",
     "vivaran": "describe",
+    "jaankari": "info",
+    "naam_badlo": "rename",
+    "kram_mein_lagao": "sort_values",
+    "maan_kramit_karo": "sort_values",
+    "khali_bharo": "fillna",
+    "khali_jancho": "isnull",
+    "ginti": "count",
 
     # NumPy
     "sarni": "array",
@@ -96,8 +256,10 @@ HINDI_METHOD_ALIASES = {
     "kram": "arange",
     "samantar_kram": "linspace",
     "madhya": "mean",
+    "ausat": "mean",
     "madhyika": "median",
     "yog": "sum",
+    "nyuntam": "min",
     "nyunatam": "min",
     "adhiktam": "max",
     "manak_vichalan": "std",
@@ -140,7 +302,9 @@ HINDI_METHOD_ALIASES = {
     "vargmool": "sqrt",
     "ghat": "pow",
     "nirapeksh": "fabs",
+    "neeche": "floor",
     "neeche_purnank": "floor",
+    "upar": "ceil",
     "upar_purnank": "ceil",
     "factorial": "factorial",
     "jya": "sin",
@@ -149,6 +313,16 @@ HINDI_METHOD_ALIASES = {
     "ghatank": "exp",
     "pai": "pi",
     "aadhar": "e",
+
+    # Date / Time instance helpers
+    "varsh": "year",
+    "mahina": "month",
+    "din": "day",
+    "ghanta": "hour",
+    "tarikh": "date",
+    "samay_chinh": "timestamp",
+    "samay_format": "strftime",
+    "saptah_din": "weekday",
 
     # Scikit-learn metrics
     "satikta_ank": "accuracy_score",
@@ -186,6 +360,180 @@ METHOD_FALLBACK_CANDIDATES = {
 }
 
 
+class IndLanModuleProxy:
+    """
+    Lightweight proxy around a real Python standard library module so that
+    all real Python attributes remain intact while IndLan-specific helpers
+    (e.g. time/date conveniences, os.path shortcuts, string helpers, hashlib
+    string auto-encoding) work naturally.
+    """
+    def __init__(self, module, extras=None, module_name=None):
+        self._module = module
+        self._extras = extras or {}
+        self.__name__ = module_name or getattr(module, "__name__", "")
+
+    def __getattr__(self, name):
+        if name in self._extras:
+            return self._extras[name]
+        return getattr(self._module, name)
+
+    def __dir__(self):
+        return sorted(set(dir(self._module)) | set(self._extras.keys()))
+
+    def __repr__(self):
+        return repr(self._module)
+
+
+def _build_time_extras():
+    def _resolve_dt(dt=None):
+        if dt is None:
+            return _py_datetime.datetime.now()
+        return dt
+
+    def ind_now():
+        return _py_datetime.datetime.now()
+
+    def ind_today():
+        return _py_datetime.date.today()
+
+    def ind_date(*args):
+        if len(args) == 1 and hasattr(args[0], "date"):
+            return args[0].date()
+        return _py_datetime.date(*args)
+
+    def ind_year(dt=None):
+        return _resolve_dt(dt).year
+
+    def ind_month(dt=None):
+        return _resolve_dt(dt).month
+
+    def ind_day(dt=None):
+        return _resolve_dt(dt).day
+
+    def ind_hour(dt=None):
+        return _resolve_dt(dt).hour
+
+    def ind_minute(dt=None):
+        return _resolve_dt(dt).minute
+
+    def ind_second(dt=None):
+        return _resolve_dt(dt).second
+
+    def ind_timestamp(dt=None):
+        return _resolve_dt(dt).timestamp()
+
+    def ind_strftime(fmt, t=None):
+        if t is None:
+            return _py_time.strftime(fmt)
+        if hasattr(t, "strftime"):
+            return t.strftime(fmt)
+        return _py_time.strftime(fmt, t)
+
+    def ind_strptime(date_string, fmt):
+        return _py_datetime.datetime.strptime(date_string, fmt)
+
+    def ind_weekday(dt=None):
+        return _resolve_dt(dt).weekday()
+
+    return {
+        "time": _py_time.time,
+        "sleep": _py_time.sleep,
+        "now": ind_now,
+        "today": ind_today,
+        "date": ind_date,
+        "year": ind_year,
+        "month": ind_month,
+        "day": ind_day,
+        "hour": ind_hour,
+        "minute": ind_minute,
+        "second": ind_second,
+        "timestamp": ind_timestamp,
+        "strftime": ind_strftime,
+        "strptime": ind_strptime,
+        "weekday": ind_weekday,
+    }
+
+
+def _build_os_extras():
+    return {
+        "exists": os.path.exists,
+        "isfile": os.path.isfile,
+        "isdir": os.path.isdir,
+        "getsize": os.path.getsize,
+        "getmtime": os.path.getmtime,
+        "basename": os.path.basename,
+        "dirname": os.path.dirname,
+        "join": os.path.join,
+    }
+
+
+def _build_string_extras():
+    def _join(first, second=None):
+        if isinstance(first, str) and second is not None:
+            return first.join(str(x) for x in second)
+        if isinstance(first, (list, tuple)):
+            sep = " " if second is None else str(second)
+            return sep.join(str(x) for x in first)
+        raise TypeError("string.join() expects (sep, iterable) or (iterable, sep)")
+
+    return {
+        "upper": lambda s: str(s).upper(),
+        "lower": lambda s: str(s).lower(),
+        "title": lambda s: str(s).title(),
+        "capitalize": lambda s: str(s).capitalize(),
+        "strip": lambda s, chars=None: str(s).strip(chars),
+        "replace": lambda s, old, new, *args: str(s).replace(old, new, *args),
+        "split": lambda s, *args: str(s).split(*args),
+        "join": _join,
+        "find": lambda s, sub, *args: str(s).find(sub, *args),
+        "count": lambda s, sub, *args: str(s).count(sub, *args),
+        "startswith": lambda s, prefix, *args: str(s).startswith(prefix, *args),
+        "endswith": lambda s, suffix, *args: str(s).endswith(suffix, *args),
+    }
+
+
+def _build_hashlib_extras():
+    def _make_hash(fn):
+        def _hash(data=b"", **kwargs):
+            if isinstance(data, str):
+                data = data.encode("utf-8")
+            return fn(data, **kwargs)
+        return _hash
+
+    return {
+        "md5": _make_hash(_py_hashlib.md5),
+        "sha1": _make_hash(_py_hashlib.sha1),
+        "sha256": _make_hash(_py_hashlib.sha256),
+        "sha512": _make_hash(_py_hashlib.sha512),
+    }
+
+
+_WRAPPED_MODULES = {}
+
+
+def _wrap_module(mod, actual_path):
+    if actual_path in _WRAPPED_MODULES:
+        return _WRAPPED_MODULES[actual_path]
+    if actual_path == "time":
+        wrapped = IndLanModuleProxy(mod, _build_time_extras(), "time")
+    elif actual_path == "datetime":
+        extras = _build_time_extras()
+        # Preserve datetime.datetime and datetime.date classes if accessed directly
+        extras["datetime"] = _py_datetime.datetime
+        extras["date"] = _py_datetime.date
+        wrapped = IndLanModuleProxy(mod, extras, "datetime")
+    elif actual_path == "os":
+        wrapped = IndLanModuleProxy(mod, _build_os_extras(), "os")
+    elif actual_path == "string":
+        wrapped = IndLanModuleProxy(mod, _build_string_extras(), "string")
+    elif actual_path == "hashlib":
+        wrapped = IndLanModuleProxy(mod, _build_hashlib_extras(), "hashlib")
+    else:
+        return mod
+    _WRAPPED_MODULES[actual_path] = wrapped
+    return wrapped
+
+
 def format_missing_package_error(pkg_name, line=None):
     """Format a missing package error message with pip install instructions."""
     base_pkg = pkg_name.split(".")[0]
@@ -209,9 +557,9 @@ def import_module_dynamic(module_path, line=None):
     actual_path = MODULE_ALIASES.get(module_path, module_path)
     try:
         mod = importlib.import_module(actual_path)
-        return mod
+        return _wrap_module(mod, actual_path)
     except ModuleNotFoundError as e:
-        missing_name = getattr(e, 'name', actual_path) or actual_path
+        missing_name = getattr(e, "name", actual_path) or actual_path
         msg = format_missing_package_error(missing_name, line)
         raise IndLanImportError(msg, line) from e
     except Exception as e:
@@ -224,10 +572,13 @@ def resolve_from_import(module_path, item_name, line=None):
     Resolves an imported symbol from a module (e.g. from sklearn.ensemble import RandomForestClassifier).
     Supports Hindi aliases for items (e.g. satikta_ank -> accuracy_score).
     """
-    mod = import_module_dynamic(module_path, line)
-    
-    # Check if item_name is an alias
+    actual_path = MODULE_ALIASES.get(module_path, module_path)
+    mod = import_module_dynamic(actual_path, line)
+
     target_names = [item_name]
+    mod_aliases = MODULE_SPECIFIC_ALIASES.get(actual_path, {})
+    if item_name in mod_aliases:
+        target_names.append(mod_aliases[item_name])
     if item_name in HINDI_METHOD_ALIASES:
         target_names.append(HINDI_METHOD_ALIASES[item_name])
     if item_name in METHOD_FALLBACK_CANDIDATES:
@@ -239,7 +590,7 @@ def resolve_from_import(module_path, item_name, line=None):
 
     # Check if it's a submodule (e.g. from tensorflow import keras)
     try:
-        submod_path = f"{module_path}.{item_name}"
+        submod_path = f"{actual_path}.{item_name}"
         return importlib.import_module(submod_path)
     except Exception:
         pass
@@ -247,7 +598,7 @@ def resolve_from_import(module_path, item_name, line=None):
     loc = f"[Line {line}] " if line is not None else ""
     raise IndLanImportError(
         f"{loc}[IndLan Import Error]\nCannot import '{item_name}' from module '{module_path}'.",
-        line
+        line,
     )
 
 
@@ -267,23 +618,43 @@ class PyBridgeCallable:
         return f"<PyBridgeCallable {self.name}>"
 
 
+def _get_module_name_for_obj(obj):
+    if isinstance(obj, IndLanModuleProxy):
+        return obj.__name__
+    if isinstance(obj, types.ModuleType):
+        mod_name = getattr(obj, "__name__", "")
+        if mod_name == "ntpath" or mod_name == "posixpath":
+            return "os.path"
+        return mod_name
+    return None
+
+
 def resolve_attribute(obj, name, line=None):
     """
     Resolves an attribute on any Python object/module/instance.
-    Supports Hindi aliases, English names, and property vs method differentiation.
+    Supports module-specific aliases, Hindi aliases, English names, and built-in fallbacks.
     Returns (found: bool, value: any).
     """
-    # 1. Direct attribute match
+    # 1. Module-specific alias resolution (highest priority after direct attr or for overloaded Hindi words)
+    mod_name = _get_module_name_for_obj(obj)
+    if mod_name:
+        mod_aliases = MODULE_SPECIFIC_ALIASES.get(mod_name)
+        if mod_aliases and name in mod_aliases:
+            eng = mod_aliases[name]
+            if hasattr(obj, eng):
+                return True, getattr(obj, eng)
+
+    # 2. Direct attribute match
     if hasattr(obj, name):
         return True, getattr(obj, name)
 
-    # 2. Hindi alias check
+    # 3. Hindi alias check
     if name in HINDI_METHOD_ALIASES:
         english_name = HINDI_METHOD_ALIASES[name]
         if hasattr(obj, english_name):
             return True, getattr(obj, english_name)
 
-    # 3. Fallback candidates check
+    # 4. Fallback candidates check
     if name in METHOD_FALLBACK_CANDIDATES:
         for cand in METHOD_FALLBACK_CANDIDATES[name]:
             if hasattr(obj, cand):
@@ -291,7 +662,23 @@ def resolve_attribute(obj, name, line=None):
 
     # Special handling for standard string methods
     if isinstance(obj, str):
-        str_map = {"upper": obj.upper, "lower": obj.lower, "strip": obj.strip, "split": obj.split}
+        str_map = {
+            "upper": obj.upper,
+            "lower": obj.lower,
+            "title": obj.title,
+            "capitalize": obj.capitalize,
+            "strip": obj.strip,
+            "lstrip": obj.lstrip,
+            "rstrip": obj.rstrip,
+            "replace": obj.replace,
+            "split": obj.split,
+            "join": obj.join,
+            "find": obj.find,
+            "count": obj.count,
+            "startswith": obj.startswith,
+            "endswith": obj.endswith,
+            "encode": obj.encode,
+        }
         if name in str_map:
             return True, str_map[name]
 

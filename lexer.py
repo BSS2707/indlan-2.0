@@ -22,6 +22,7 @@ HINDI_ALIASES = {
     "vapas": "RETURN",
     "agar": "IF",
     "nahito": "ELSE",
+    "warna": "ELSE",
     "nahito_agar": "ELIF",
     "jabtak": "WHILE",
     "pratyek": "FOR",

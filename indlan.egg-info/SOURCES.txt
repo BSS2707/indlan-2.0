@@ -1,5 +1,6 @@
 README.md
 ast_nodes.py
+ide_components.py
 ind_parser.py
 indlan.py
 indlan_ide.py
